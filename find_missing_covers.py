@@ -255,8 +255,14 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
     log = ui_log or (lambda msg: print(msg))
     audio_files, missing = scan(folder)
     fixed = 0
+    if not MUTAGEN_AVAILABLE:
+        log("[warn] mutagen not available; embedding will be skipped")
     if download_and_embed:
         for path in list(missing):
+            if not os.access(path, os.W_OK):
+                log(f"[skip] {path.name}: file not writable")
+                continue
+
             folder_image = find_folder_image(path.parent)
             if folder_image:
                 mime = "image/png" if folder_image.suffix.lower() == ".png" else "image/jpeg"
@@ -264,10 +270,14 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
                     cover_bytes = folder_image.read_bytes()
                 except Exception:
                     cover_bytes = None
-                if cover_bytes and embed_cover(path, cover_bytes, mime=mime):
-                    log(f"[ok]   {path.name}: embedded cover from folder image")
-                    fixed += 1
-                    continue
+                if cover_bytes:
+                    if embed_cover(path, cover_bytes, mime=mime):
+                        log(f"[ok]   {path.name}: embedded cover from folder image")
+                        fixed += 1
+                        continue
+                    log(f"[fail] {path.name}: failed to embed folder image")
+                else:
+                    log(f"[fail] {path.name}: could not read folder image")
 
             artist, album = read_tags(path)
             if not (artist and album):
@@ -280,6 +290,8 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
             if embed_cover(path, cover_bytes):
                 log(f"[ok]   {path.name}: cover embedded from online")
                 fixed += 1
+            else:
+                log(f"[fail] {path.name}: failed to embed online cover")
     report_path = write_report(folder, missing)
     summary = (
         f"Scanned {len(audio_files)} audio files\n"
