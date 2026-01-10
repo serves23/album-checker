@@ -50,6 +50,7 @@ except Exception:
 AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".alac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff"}
 # These filenames count as a valid per-folder cover
 COVER_FILES = {"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 
 
 def pick_folder_with_dialog() -> Path | None:
@@ -77,6 +78,18 @@ def notify(message: str, title: str = "Cover checker"):
 
 def folder_has_cover_file(folder: Path) -> bool:
     return any((folder / name).exists() for name in COVER_FILES)
+
+
+def find_folder_image(folder: Path) -> Optional[Path]:
+    """Return a usable folder image (preferred names first, else any jpg/png)."""
+    for name in COVER_FILES:
+        candidate = folder / name
+        if candidate.exists():
+            return candidate
+    for entry in folder.iterdir():
+        if entry.is_file() and entry.suffix.lower() in IMAGE_EXTS:
+            return entry
+    return None
 
 
 def read_tags(path: Path) -> Tuple[Optional[str], Optional[str]]:
@@ -161,7 +174,7 @@ def fetch_cover_bytes(artist: Optional[str], album: Optional[str]) -> Optional[b
         return None
 
 
-def embed_cover(path: Path, cover_bytes: bytes) -> bool:
+def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> bool:
     """Embed cover art into supported formats."""
     if not MUTAGEN_AVAILABLE:
         return False
@@ -173,7 +186,7 @@ def embed_cover(path: Path, cover_bytes: bytes) -> bool:
                 audio.add_tags()
             except ID3Error:
                 pass
-            audio.tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover_bytes))
+            audio.tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=cover_bytes))
             audio.save()
             return True
         if ext == ".flac":
@@ -181,13 +194,14 @@ def embed_cover(path: Path, cover_bytes: bytes) -> bool:
             pic = Picture()
             pic.data = cover_bytes
             pic.type = 3
-            pic.mime = "image/jpeg"
+            pic.mime = mime
             audio.add_picture(pic)
             audio.save()
             return True
         if ext in {".m4a", ".aac", ".alac"}:
             audio = MP4(path)
-            audio["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
+            img_format = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+            audio["covr"] = [MP4Cover(cover_bytes, imageformat=img_format)]
             audio.save()
             return True
         if ext in {".ogg", ".oga", ".opus"}:
@@ -195,7 +209,7 @@ def embed_cover(path: Path, cover_bytes: bytes) -> bool:
             pic = Picture()
             pic.data = cover_bytes
             pic.type = 3
-            pic.mime = "image/jpeg"
+            pic.mime = mime
             encoded = base64.b64encode(pic.write()).decode("ascii")
             audio["metadata_block_picture"] = [encoded]
             audio.save()
@@ -243,16 +257,28 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
     fixed = 0
     if download_and_embed:
         for path in list(missing):
+            folder_image = find_folder_image(path.parent)
+            if folder_image:
+                mime = "image/png" if folder_image.suffix.lower() == ".png" else "image/jpeg"
+                try:
+                    cover_bytes = folder_image.read_bytes()
+                except Exception:
+                    cover_bytes = None
+                if cover_bytes and embed_cover(path, cover_bytes, mime=mime):
+                    log(f"[ok]   {path.name}: embedded cover from folder image")
+                    fixed += 1
+                    continue
+
             artist, album = read_tags(path)
             if not (artist and album):
-                log(f"[skip] {path.name}: missing artist/album tags")
+                log(f"[skip] {path.name}: missing artist/album tags and no folder image")
                 continue
             cover_bytes = fetch_cover_bytes(artist, album)
             if not cover_bytes:
                 log(f"[miss] {path.name}: no cover found online")
                 continue
             if embed_cover(path, cover_bytes):
-                log(f"[ok]   {path.name}: cover embedded")
+                log(f"[ok]   {path.name}: cover embedded from online")
                 fixed += 1
     report_path = write_report(folder, missing)
     summary = (
