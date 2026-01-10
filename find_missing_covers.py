@@ -326,12 +326,13 @@ def run_scan(
     download_and_embed: bool = False,
     ui_log: Optional[callable] = None,
     ignore_folder_images: bool = False,
+    ignore_embedded_images: bool = False,
 ) -> str:
     """Scan (and optionally fix) missing covers, with optional UI logger."""
     log = ui_log or (lambda msg: print(msg))
     audio_files, missing = scan(
         folder,
-        check_embedded=True,
+        check_embedded=not ignore_embedded_images,
         check_folder=not ignore_folder_images,
     )
     fixed = 0
@@ -507,6 +508,7 @@ def run_ui():
             download_and_embed=fix,
             ui_log=log,
             ignore_folder_images=ignore_folder_images_var.get(),
+            ignore_embedded_images=ignore_embedded_images_var.get(),
         )
         notify(summary, "Cover checker")
 
@@ -529,6 +531,14 @@ def run_ui():
         variable=ignore_folder_images_var,
     )
     toggle.pack(anchor="w", pady=(0, 6))
+
+    ignore_embedded_images_var = tk.BooleanVar(value=False)
+    toggle_embedded = ttk.Checkbutton(
+        controls,
+        text="Ignore embedded art (force online lookup)",
+        variable=ignore_embedded_images_var,
+    )
+    toggle_embedded.pack(anchor="w", pady=(0, 6))
 
     pick_btn = ttk.Button(btn_row, text="Choose folder", command=choose_folder, style="Accent.TButton")
     pick_btn.pack(side="left", padx=(0, 8))
