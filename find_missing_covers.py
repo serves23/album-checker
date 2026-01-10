@@ -287,13 +287,13 @@ def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> tup
         return False, str(exc)
 
 
-def scan(folder: Path) -> tuple[list[Path], list[Path]]:
+def scan(folder: Path, check_embedded: bool = True, check_folder: bool = True) -> tuple[list[Path], list[Path]]:
     """Walk a folder tree, collect audio files, and flag missing covers."""
     audio_files: list[Path] = []
     missing: list[Path] = []
     for root, _, files in os.walk(folder):
         root_path = Path(root)
-        cover_in_folder = folder_has_cover_file(root_path)
+        cover_in_folder = folder_has_cover_file(root_path) if check_folder else False
         for name in files:
             path = root_path / name
             if name.startswith("._"):
@@ -302,7 +302,7 @@ def scan(folder: Path) -> tuple[list[Path], list[Path]]:
             if path.suffix.lower() not in AUDIO_EXTS:
                 continue
             audio_files.append(path)
-            embedded = has_embedded_cover(path)
+            embedded = has_embedded_cover(path) if check_embedded else False
             if not (embedded or cover_in_folder):
                 missing.append(path)
     return audio_files, missing
@@ -324,7 +324,7 @@ def write_report(folder: Path, missing: list[Path]) -> Path:
 def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[callable] = None) -> str:
     """Scan (and optionally fix) missing covers, with optional UI logger."""
     log = ui_log or (lambda msg: print(msg))
-    audio_files, missing = scan(folder)
+    audio_files, missing = scan(folder, check_embedded=True, check_folder=True)
     fixed = 0
     if not MUTAGEN_AVAILABLE:
         log("[warn] mutagen not available; embedding will be skipped")
@@ -392,7 +392,7 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
     report_path = write_report(folder, missing)
     summary = (
         f"Scanned {len(audio_files)} audio files\n"
-        f"Missing cover art: {len(missing)}\n"
+        f"Missing cover art (no embedded + no folder image): {len(missing)}\n"
         f"Embedded covers: {fixed}\n"
         f"Report: {report_path}"
     )
