@@ -147,31 +147,87 @@ def has_embedded_cover(path: Path) -> bool:
     return False
 
 
-def fetch_cover_bytes(artist: Optional[str], album: Optional[str]) -> Optional[bytes]:
-    """Hit iTunes Search API for a best-guess album cover."""
+def fetch_cover_options(artist: Optional[str], album: Optional[str]) -> list[dict]:
+    """Query iTunes Search API for candidate album covers."""
     if requests is None or not artist or not album:
-        return None
+        return []
     try:
         term = f"{artist} {album}"
         resp = requests.get(
             "https://itunes.apple.com/search",
-            params={"term": term, "entity": "album", "limit": 1},
+            params={"term": term, "entity": "album", "limit": 5},
             timeout=10,
         )
         resp.raise_for_status()
         data = resp.json()
-        results = data.get("results") or []
-        if not results:
-            return None
-        artwork_url = results[0].get("artworkUrl100")
-        if not artwork_url:
-            return None
-        artwork_url = artwork_url.replace("100x100bb", "1000x1000bb")
-        img_resp = requests.get(artwork_url, timeout=10)
+        return data.get("results") or []
+    except Exception:
+        return []
+
+
+def fetch_cover_bytes_from_url(url: str) -> Optional[bytes]:
+    if requests is None or not url:
+        return None
+    try:
+        img_resp = requests.get(url, timeout=10)
         img_resp.raise_for_status()
         return img_resp.content
     except Exception:
         return None
+
+
+def choose_cover_ui(artist: str, album: str, options: list[dict]) -> Optional[dict]:
+    if tk is None or ttk is None:
+        return options[0] if options else None
+
+    window = tk.Toplevel()
+    window.title("Select album cover")
+    window.geometry("520x360")
+    window.configure(bg="#ffffff")
+
+    title = tk.Label(
+        window,
+        text=f"Select cover for {artist} — {album}",
+        bg="#ffffff",
+        fg="#0f172a",
+        font=("Helvetica", 11, "bold"),
+        wraplength=480,
+        justify="left",
+    )
+    title.pack(padx=16, pady=(16, 8), anchor="w")
+
+    listbox = tk.Listbox(window, height=10, font=("Helvetica", 10))
+    listbox.pack(fill="both", expand=True, padx=16, pady=8)
+
+    for item in options:
+        name = item.get("collectionName") or "Unknown album"
+        artist_name = item.get("artistName") or "Unknown artist"
+        release = item.get("releaseDate", "")
+        year = release[:4] if release else ""
+        listbox.insert("end", f"{artist_name} — {name} {f'({year})' if year else ''}")
+
+    selection: dict | None = None
+
+    def use_selected():
+        nonlocal selection
+        idx = listbox.curselection()
+        if idx:
+            selection = options[idx[0]]
+        window.destroy()
+
+    def skip():
+        window.destroy()
+
+    btn_row = tk.Frame(window, bg="#ffffff")
+    btn_row.pack(fill="x", padx=16, pady=(0, 16))
+    tk.Button(btn_row, text="Use selected", command=use_selected).pack(side="left")
+    tk.Button(btn_row, text="Skip", command=skip).pack(side="left", padx=8)
+
+    window.transient()
+    window.grab_set()
+    window.wait_window()
+
+    return selection
 
 
 def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> tuple[bool, Optional[str]]:
@@ -259,6 +315,7 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
     if not MUTAGEN_AVAILABLE:
         log("[warn] mutagen not available; embedding will be skipped")
     if download_and_embed:
+        selection_cache: dict[str, dict] = {}
         for path in list(missing):
             if not os.access(path, os.W_OK):
                 log(f"[skip] {path.name}: file not writable")
@@ -285,10 +342,29 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
             if not (artist and album):
                 log(f"[skip] {path.name}: missing artist/album tags and no folder image")
                 continue
-            cover_bytes = fetch_cover_bytes(artist, album)
-            if not cover_bytes:
-                log(f"[miss] {path.name}: no cover found online")
+            key = f"{artist}::{album}"
+            if key not in selection_cache:
+                options = fetch_cover_options(artist, album)
+                if not options:
+                    log(f"[miss] {path.name}: no cover found online")
+                    continue
+                selected = choose_cover_ui(artist, album, options) if ui_log else options[0]
+                if not selected:
+                    log(f"[skip] {path.name}: no cover selected")
+                    continue
+                selection_cache[key] = selected
+
+            selected = selection_cache[key]
+            artwork_url = selected.get("artworkUrl100")
+            if not artwork_url:
+                log(f"[miss] {path.name}: selected result missing artwork")
                 continue
+            artwork_url = artwork_url.replace("100x100bb", "1000x1000bb")
+            cover_bytes = fetch_cover_bytes_from_url(artwork_url)
+            if not cover_bytes:
+                log(f"[miss] {path.name}: failed to download selected cover")
+                continue
+
             ok, err = embed_cover(path, cover_bytes)
             if ok:
                 log(f"[ok]   {path.name}: cover embedded from online")
