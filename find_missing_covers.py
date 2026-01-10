@@ -47,7 +47,7 @@ except Exception:
     ttk = None
 
 
-AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".alac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff"}
+AUDIO_EXTS = {".mp3", ".flac", ".flacc", ".m4a", ".aac", ".alac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff"}
 # These filenames count as a valid per-folder cover
 COVER_FILES = {"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"}
 
