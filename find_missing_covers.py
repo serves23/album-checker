@@ -174,10 +174,10 @@ def fetch_cover_bytes(artist: Optional[str], album: Optional[str]) -> Optional[b
         return None
 
 
-def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> bool:
-    """Embed cover art into supported formats."""
+def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> tuple[bool, Optional[str]]:
+    """Embed cover art into supported formats, returning (success, error)."""
     if not MUTAGEN_AVAILABLE:
-        return False
+        return False, "mutagen not available"
     ext = path.suffix.lower()
     try:
         if ext == ".mp3":
@@ -188,22 +188,23 @@ def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> boo
                 pass
             audio.tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=cover_bytes))
             audio.save()
-            return True
+            return True, None
         if ext == ".flac":
             audio = FLAC(path)
+            audio.clear_pictures()
             pic = Picture()
             pic.data = cover_bytes
             pic.type = 3
             pic.mime = mime
             audio.add_picture(pic)
             audio.save()
-            return True
+            return True, None
         if ext in {".m4a", ".aac", ".alac"}:
             audio = MP4(path)
             img_format = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
             audio["covr"] = [MP4Cover(cover_bytes, imageformat=img_format)]
             audio.save()
-            return True
+            return True, None
         if ext in {".ogg", ".oga", ".opus"}:
             audio = OggVorbis(path)
             pic = Picture()
@@ -213,10 +214,10 @@ def embed_cover(path: Path, cover_bytes: bytes, mime: str = "image/jpeg") -> boo
             encoded = base64.b64encode(pic.write()).decode("ascii")
             audio["metadata_block_picture"] = [encoded]
             audio.save()
-            return True
-    except Exception:
-        return False
-    return False
+            return True, None
+        return False, f"unsupported format {ext}"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def scan(folder: Path) -> tuple[list[Path], list[Path]]:
@@ -271,11 +272,12 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
                 except Exception:
                     cover_bytes = None
                 if cover_bytes:
-                    if embed_cover(path, cover_bytes, mime=mime):
+                    ok, err = embed_cover(path, cover_bytes, mime=mime)
+                    if ok:
                         log(f"[ok]   {path.name}: embedded cover from folder image")
                         fixed += 1
                         continue
-                    log(f"[fail] {path.name}: failed to embed folder image")
+                    log(f"[fail] {path.name}: failed to embed folder image ({err})")
                 else:
                     log(f"[fail] {path.name}: could not read folder image")
 
@@ -287,11 +289,12 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
             if not cover_bytes:
                 log(f"[miss] {path.name}: no cover found online")
                 continue
-            if embed_cover(path, cover_bytes):
+            ok, err = embed_cover(path, cover_bytes)
+            if ok:
                 log(f"[ok]   {path.name}: cover embedded from online")
                 fixed += 1
             else:
-                log(f"[fail] {path.name}: failed to embed online cover")
+                log(f"[fail] {path.name}: failed to embed online cover ({err})")
     report_path = write_report(folder, missing)
     summary = (
         f"Scanned {len(audio_files)} audio files\n"
