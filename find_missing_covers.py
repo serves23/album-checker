@@ -321,10 +321,19 @@ def write_report(folder: Path, missing: list[Path]) -> Path:
     return report_path
 
 
-def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[callable] = None) -> str:
+def run_scan(
+    folder: Path,
+    download_and_embed: bool = False,
+    ui_log: Optional[callable] = None,
+    ignore_folder_images: bool = False,
+) -> str:
     """Scan (and optionally fix) missing covers, with optional UI logger."""
     log = ui_log or (lambda msg: print(msg))
-    audio_files, missing = scan(folder, check_embedded=True, check_folder=True)
+    audio_files, missing = scan(
+        folder,
+        check_embedded=True,
+        check_folder=not ignore_folder_images,
+    )
     fixed = 0
     if not MUTAGEN_AVAILABLE:
         log("[warn] mutagen not available; embedding will be skipped")
@@ -335,7 +344,7 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
                 log(f"[skip] {path.name}: file not writable")
                 continue
 
-            folder_image = find_folder_image(path.parent)
+            folder_image = None if ignore_folder_images else find_folder_image(path.parent)
             if folder_image:
                 mime = "image/png" if folder_image.suffix.lower() == ".png" else "image/jpeg"
                 try:
@@ -493,7 +502,12 @@ def run_ui():
         if not selected_folder:
             notify("Choose a folder first.", "Cover checker")
             return
-        summary = run_scan(selected_folder, download_and_embed=fix, ui_log=log)
+        summary = run_scan(
+            selected_folder,
+            download_and_embed=fix,
+            ui_log=log,
+            ignore_folder_images=ignore_folder_images_var.get(),
+        )
         notify(summary, "Cover checker")
 
     controls = tk.Frame(root, bg="#ffffff")
@@ -507,6 +521,14 @@ def run_ui():
 
     btn_row = tk.Frame(controls, bg="#ffffff")
     btn_row.pack(fill="x", pady=8)
+
+    ignore_folder_images_var = tk.BooleanVar(value=False)
+    toggle = ttk.Checkbutton(
+        controls,
+        text="Ignore folder images (force online lookup)",
+        variable=ignore_folder_images_var,
+    )
+    toggle.pack(anchor="w", pady=(0, 6))
 
     pick_btn = ttk.Button(btn_row, text="Choose folder", command=choose_folder, style="Accent.TButton")
     pick_btn.pack(side="left", padx=(0, 8))
