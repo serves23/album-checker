@@ -47,6 +47,7 @@ except Exception:
     ttk = None
 
 
+# Treat common audio extensions as valid (skip AppleDouble/hidden files separately).
 AUDIO_EXTS = {".mp3", ".flac", ".m4a", ".aac", ".alac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff"}
 # These filenames count as a valid per-folder cover
 COVER_FILES = {"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"}
@@ -120,6 +121,16 @@ def read_tags(path: Path) -> Tuple[Optional[str], Optional[str]]:
             return artist, album
     except Exception:
         return None, None
+    return None, None
+
+
+def parse_artist_album_from_folder(folder: Path) -> Tuple[Optional[str], Optional[str]]:
+    """Best-effort parse from folder name like 'Artist - Album - 1999'."""
+    name = folder.name.replace("_", " ").strip()
+    if " - " in name:
+        parts = [p.strip() for p in name.split(" - ") if p.strip()]
+        if len(parts) >= 2:
+            return parts[0], parts[1]
     return None, None
 
 
@@ -285,6 +296,9 @@ def scan(folder: Path) -> tuple[list[Path], list[Path]]:
         cover_in_folder = folder_has_cover_file(root_path)
         for name in files:
             path = root_path / name
+            if name.startswith("._"):
+                # Skip AppleDouble files which aren't real audio content
+                continue
             if path.suffix.lower() not in AUDIO_EXTS:
                 continue
             audio_files.append(path)
@@ -339,6 +353,10 @@ def run_scan(folder: Path, download_and_embed: bool = False, ui_log: Optional[ca
                     log(f"[fail] {path.name}: could not read folder image")
 
             artist, album = read_tags(path)
+            if not (artist and album):
+                fallback_artist, fallback_album = parse_artist_album_from_folder(path.parent)
+                if fallback_artist and fallback_album:
+                    artist, album = fallback_artist, fallback_album
             if not (artist and album):
                 log(f"[skip] {path.name}: missing artist/album tags and no folder image")
                 continue
