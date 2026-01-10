@@ -293,6 +293,7 @@ def scan(folder: Path, check_embedded: bool = True, check_folder: bool = True) -
     missing: list[Path] = []
     for root, _, files in os.walk(folder):
         root_path = Path(root)
+        # Folder-level cover files count as "covered" when enabled
         cover_in_folder = folder_has_cover_file(root_path) if check_folder else False
         for name in files:
             path = root_path / name
@@ -302,6 +303,7 @@ def scan(folder: Path, check_embedded: bool = True, check_folder: bool = True) -
             if path.suffix.lower() not in AUDIO_EXTS:
                 continue
             audio_files.append(path)
+            # Embedded art check can be toggled off
             embedded = has_embedded_cover(path) if check_embedded else False
             if not (embedded or cover_in_folder):
                 missing.append(path)
@@ -339,12 +341,14 @@ def run_scan(
     if not MUTAGEN_AVAILABLE:
         log("[warn] mutagen not available; embedding will be skipped")
     if download_and_embed:
+        # Cache per-album selection so multi-track albums use the same art
         selection_cache: dict[str, dict] = {}
         for path in list(missing):
             if not os.access(path, os.W_OK):
                 log(f"[skip] {path.name}: file not writable")
                 continue
 
+            # Optional: use any folder image as a fast local fallback
             folder_image = None if ignore_folder_images else find_folder_image(path.parent)
             if folder_image:
                 mime = "image/png" if folder_image.suffix.lower() == ".png" else "image/jpeg"
@@ -376,6 +380,7 @@ def run_scan(
                 if not options:
                     log(f"[miss] {path.name}: no cover found online")
                     continue
+                # UI flow lets you pick the correct album cover
                 selected = choose_cover_ui(artist, album, options) if ui_log else options[0]
                 if not selected:
                     log(f"[skip] {path.name}: no cover selected")
